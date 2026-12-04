@@ -1,0 +1,13 @@
+# Pipeline para cursor-trail-glitch
+startgroup
+    animation_start cursor-trail-move | os-window-focus-in | user-activity
+    animation_stop os-window-focus-out
+    animation_step 16
+    shaders cursor-trail-glitch
+
+    # Tuneo opcional sin editar el .slang (descomenta para probar):
+    # var float DURATION 0.35
+    # var float SLICE_SHIFT 11.0
+    # var float BAR_REACH 24.0
+    # var float IDLE_RADIUS 10.0
+endgroup

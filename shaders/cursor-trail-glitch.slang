@@ -21,6 +21,9 @@ static const float DARK_OPACITY = 0.90;  // solidez del cuerpo oscuro
 static const float BAR_HEIGHT   = 2.5;   // alto de tiras horizontales salientes
 static const float BAR_REACH    = 24.0;  // alcance maximo de tiras salientes
 static const float PARTICLE_SIZE = 3.0;  // tamano en px de micro-particulas
+static const float IDLE_RADIUS = 10.0; // radio de particulas en reposo 
+static const float IDLE_SIZE = 2.5; // tamaño de las particulas en reposo
+static const float BLINK_PERIOD = 1.0; // ciclo de parpadeo en segundos 
 
 static float
 hash11(float p) {
@@ -60,12 +63,12 @@ glitchAreaDist(float2 p, float2 curCenter, float2 prevCenter, float2 curHext) {
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    if (dot(d.cursor_trail_edge, d.cursor_trail_edge) <= 1e-6) return color;
+
     float age = clamp((d.timestamp - d.cursor_trail_change_time) / DURATION, 0.0, 1.0);
-    if (age >= 1.0) return color;
 
     float moving = d.cursor_trail_state;
     float fade = (1.0 - age) * moving;
-    if (fade <= 0.0) return color;
 
     float2 pixelDims = float2(d.viewport_size_pixels) * t.viewport.zw;
     float2 px = t.pos * pixelDims;
@@ -82,54 +85,70 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         (d.cursor_trail_edge.z - d.cursor_trail_edge.w) * 0.5
     ) * pixelDims;
 
-    float hasPrev = step(1e-6, dot(d.cursor_trail_prev_edge, d.cursor_trail_prev_edge));
-    float2 prevCenterRaw = float2(
-        (d.cursor_trail_prev_edge.x + d.cursor_trail_prev_edge.y) * 0.5,
-        (d.cursor_trail_prev_edge.z + d.cursor_trail_prev_edge.w) * 0.5
-    ) * pixelDims;
-    float2 prevCenter = lerp(curCenter, prevCenterRaw, hasPrev);
+    float3 outRgb = color.rgb;
 
-    // la madre del desplazamiento horizontal
-    float band = floor(px.y / BAND_HEIGHT);
-    float bRand = hash11(band + seed) * 2.0 - 1.0;
-    float fineRand = hash11(floor(px.y / 3.0) + seed * 1.7) * 2.0 - 1.0;
-    float bandShift = (bRand * 0.75 + fineRand * 0.25) * SLICE_SHIFT * (1.0 - age * 0.4);
+    // la madre del desplazamiento horizontal 
 
-    // coso del efecto que avalua las 3 capas desfasadas 
-    float distDark    = glitchAreaDist(px + float2(bandShift, 0.0), curCenter, prevCenter, curHext);
-    float distCyan    = glitchAreaDist(px + float2(bandShift + RGB_SPLIT_PX, -1.5), curCenter, prevCenter, curHext);
-    float distMagenta = glitchAreaDist(px + float2(bandShift - RGB_SPLIT_PX,  1.5), curCenter, prevCenter, curHext);
+    if (fade > 0.0) {
+        float hasPrev = step(1e-6, dot(d.cursor_trail_prev_edge, d.cursor_trail_prev_edge));
+        float2 prevCenterRaw = float2(
+            (d.cursor_trail_prev_edge.x + d.cursor_trail_prev_edge.y) * 0.5,
+            (d.cursor_trail_prev_edge.z + d.cursor_trail_prev_edge.w) * 0.5
+        ) * pixelDims;
+        float2 prevCenter = lerp(curCenter, prevCenterRaw, hasPrev);
 
-    float darkMask = 1.0 - smoothstep(0.0, 1.5, distDark);
-    float cyanMask = 1.0 - smoothstep(0.0, 1.5, distCyan);
-    float magMask  = 1.0 - smoothstep(0.0, 1.5, distMagenta);
+      // la madre del desplazamiento horizontal
+        float band = floor(px.y / BAND_HEIGHT);
+        float bRand = hash11(band + seed) * 2.0 - 1.0;
+        float fineRand = hash11(floor(px.y / 3.0) + seed * 1.7) * 2.0 - 1.0;
+        float bandShift = (bRand * 0.75 + fineRand * 0.25) * SLICE_SHIFT * (1.0 - age * 0.4);
 
-    // Tiras horizontales salientes (cyan / magenta)
-    float barRow  = floor(px.y / BAR_HEIGHT);
-    float barRnd  = hash11(barRow * 13.37 + seed);
-    float isBar   = step(0.86, barRnd);
-    float barLen  = hash11(barRow * 7.91 + seed) * BAR_REACH * (1.0 - age * 0.5);
-    float barMask = isBar * (1.0 - smoothstep(0.0, 1.5, distDark - barLen)) * step(0.0, distDark);
-    float3 barCol = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, hash11(barRow * 3.17 + seed)));
+      // coso del efecto que avalua las 3 capas desfasadas
+        float distDark    = glitchAreaDist(px + float2(bandShift, 0.0), curCenter, prevCenter, curHext);
+        float distCyan    = glitchAreaDist(px + float2(bandShift + RGB_SPLIT_PX, -1.5), curCenter, prevCenter, curHext);
+        float distMagenta = glitchAreaDist(px + float2(bandShift - RGB_SPLIT_PX,  1.5), curCenter, prevCenter, curHext);
 
-    // Micro-particulas pixeladas en los bordes del rastro
-    float2 cell    = floor(px / PARTICLE_SIZE);
-    float pRnd     = hash21(cell + seed);
-    float nearEdge = (1.0 - smoothstep(3.0, 22.0, distDark)) * step(0.0, distDark);
-    float pMask    = step(0.92, pRnd) * nearEdge;
-    float pPick    = hash21(cell * 1.9 + seed);
-    float3 pCol    = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, pPick));
-    pCol           = lerp(pCol, float3(1.0, 1.0, 1.0), step(0.88, pPick));
+        float darkMask = 1.0 - smoothstep(0.0, 1.5, distDark);
+        float cyanMask = 1.0 - smoothstep(0.0, 1.5, distCyan);
+        float magMask  = 1.0 - smoothstep(0.0, 1.5, distMagenta);
 
-    // Componer todas las capas primero y aplicar fade al final
-    float3 glitchRgb = color.rgb;
-    glitchRgb = lerp(glitchRgb, barCol,         barMask);
-    glitchRgb = lerp(glitchRgb, COL_CYAN.rgb,   cyanMask);
-    glitchRgb = lerp(glitchRgb, COL_MAGENTA.rgb, magMask);
-    glitchRgb = lerp(glitchRgb, COL_DARK.rgb,   darkMask * DARK_OPACITY);
-    glitchRgb = lerp(glitchRgb, pCol,           pMask);
+        // Tiras horizontales salientes (cyan / magenta)
+        float barRow  = floor(px.y / BAR_HEIGHT);
+        float barRnd  = hash11(barRow * 13.37 + seed);
+        float isBar   = step(0.86, barRnd);
+        float barLen  = hash11(barRow * 7.91 + seed) * BAR_REACH * (1.0 - age * 0.5);
+        float barMask = isBar * (1.0 - smoothstep(0.0, 1.5, distDark - barLen)) * step(0.0, distDark);
+        float3 barCol = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, hash11(barRow * 3.17 + seed)));
+        // Micro-particulas pixeladas en los bordes del rastro
+        float2 cell    = floor(px / PARTICLE_SIZE);
+        float pRnd     = hash21(cell + seed);
+        float nearEdge = (1.0 - smoothstep(3.0, 22.0, distDark)) * step(0.0, distDark);
+        float pMask    = step(0.92, pRnd) * nearEdge;
+        float pPick    = hash21(cell * 1.9 + seed);
+        float3 pCol    = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, pPick));
+        pCol           = lerp(pCol, float3(1.0, 1.0, 1.0), step(0.88, pPick));
 
-    float3 outRgb = lerp(color.rgb, glitchRgb, fade);
+        // Componer todas las capas primero y aplicar fade al final
+        float3 glitchRgb = color.rgb;
+        glitchRgb = lerp(glitchRgb, barCol,          barMask);
+        glitchRgb = lerp(glitchRgb, COL_CYAN.rgb,    cyanMask);
+        glitchRgb = lerp(glitchRgb, COL_MAGENTA.rgb, magMask);
+        glitchRgb = lerp(glitchRgb, COL_DARK.rgb,    darkMask * DARK_OPACITY);
+        glitchRgb = lerp(glitchRgb, pCol,            pMask);
+
+        outRgb = lerp(color.rgb, glitchRgb, fade);
+    } else {
+        // Modo reposo: particulas minimas pulsando con el blink del cursor
+        float idleBox   = sdBox(px, curCenter, curHext + float2(IDLE_RADIUS, IDLE_RADIUS));
+        float idleZone  = (1.0 - smoothstep(0.0, 4.0, idleBox)) * step(0.0, sdBox(px, curCenter, curHext));
+        float idleSeed  = floor(d.timestamp * 8.0) * 0.37;
+        float2 idleCell = floor(px / IDLE_SIZE);
+        float idleRnd   = hash21(idleCell + idleSeed);
+        float blinkPulse = 0.5 + 0.5 * sin(d.timestamp * 6.2831853 / BLINK_PERIOD);
+        float idleMask  = step(0.955, idleRnd) * idleZone * blinkPulse;
+        float3 idleCol  = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, hash21(idleCell * 2.3 + idleSeed)));
+        outRgb = lerp(outRgb, idleCol, idleMask * 0.85);
+    } 
  
     // coso que Protege el cursor real encima del efecto
     float insideCursor = step(d.cursor_trail_edge.x, t.pos.x) * step(t.pos.x, d.cursor_trail_edge.y)
