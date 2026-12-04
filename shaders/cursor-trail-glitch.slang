@@ -11,13 +11,16 @@ static const float4 COL_CYAN    = float4(0.0,      1.0,      1.0,      1.0);
 
 // Parametros tuneables (en segundos / pixeles)
 static const float DURATION     = 0.35;
-static const float BOX_PAD_X    = 26.0;  // ancho extra alrededor del cursor (util para beam)
-static const float BOX_PAD_Y    = 14.0;  // alto extra arriba/abajo
-static const float TRAIL_RADIUS = 10.0;  // grosor del rastro en saltos largos
+static const float BOX_PAD_X    = 7.0;  // ancho extra alrededor del cursor (util para beam)
+static const float BOX_PAD_Y    = 2.0;  // alto extra arriba/abajo
+static const float TRAIL_RADIUS = 5.0;  // grosor del rastro en saltos largos
 static const float BAND_HEIGHT  = 8.0;   // alto de cada banda horizontal
-static const float SLICE_SHIFT  = 16.0;  // desplazamiento lateral de las bandas
-static const float RGB_SPLIT_PX = 6.0;   // desfase de bordes cyan / magenta
+static const float SLICE_SHIFT  = 11.0;  // desplazamiento lateral de las bandas
+static const float RGB_SPLIT_PX = 4.5;   // desfase de bordes cyan / magenta
 static const float DARK_OPACITY = 0.90;  // solidez del cuerpo oscuro
+static const float BAR_HEIGHT   = 2.5;   // alto de tiras horizontales salientes
+static const float BAR_REACH    = 24.0;  // alcance maximo de tiras salientes
+static const float PARTICLE_SIZE = 3.0;  // tamano en px de micro-particulas
 
 static float
 hash11(float p) {
@@ -25,6 +28,13 @@ hash11(float p) {
     p *= p + 33.33;
     p *= p + p;
     return frac(p);
+}
+
+static float
+hash21(float2 p) {
+    float3 p3 = frac(float3(p.xyx) * float3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
 }
 
 static float
@@ -94,11 +104,33 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float cyanMask = 1.0 - smoothstep(0.0, 1.5, distCyan);
     float magMask  = 1.0 - smoothstep(0.0, 1.5, distMagenta);
 
-    float3 outRgb = color.rgb;
-    outRgb = lerp(outRgb, COL_CYAN.rgb,    cyanMask * fade);
-    outRgb = lerp(outRgb, COL_MAGENTA.rgb, magMask  * fade);
-    outRgb = lerp(outRgb, COL_DARK.rgb,    darkMask * DARK_OPACITY * fade);
+    // Tiras horizontales salientes (cyan / magenta)
+    float barRow  = floor(px.y / BAR_HEIGHT);
+    float barRnd  = hash11(barRow * 13.37 + seed);
+    float isBar   = step(0.86, barRnd);
+    float barLen  = hash11(barRow * 7.91 + seed) * BAR_REACH * (1.0 - age * 0.5);
+    float barMask = isBar * (1.0 - smoothstep(0.0, 1.5, distDark - barLen)) * step(0.0, distDark);
+    float3 barCol = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, hash11(barRow * 3.17 + seed)));
 
+    // Micro-particulas pixeladas en los bordes del rastro
+    float2 cell    = floor(px / PARTICLE_SIZE);
+    float pRnd     = hash21(cell + seed);
+    float nearEdge = (1.0 - smoothstep(3.0, 22.0, distDark)) * step(0.0, distDark);
+    float pMask    = step(0.92, pRnd) * nearEdge;
+    float pPick    = hash21(cell * 1.9 + seed);
+    float3 pCol    = lerp(COL_CYAN.rgb, COL_MAGENTA.rgb, step(0.5, pPick));
+    pCol           = lerp(pCol, float3(1.0, 1.0, 1.0), step(0.88, pPick));
+
+    // Componer todas las capas primero y aplicar fade al final
+    float3 glitchRgb = color.rgb;
+    glitchRgb = lerp(glitchRgb, barCol,         barMask);
+    glitchRgb = lerp(glitchRgb, COL_CYAN.rgb,   cyanMask);
+    glitchRgb = lerp(glitchRgb, COL_MAGENTA.rgb, magMask);
+    glitchRgb = lerp(glitchRgb, COL_DARK.rgb,   darkMask * DARK_OPACITY);
+    glitchRgb = lerp(glitchRgb, pCol,           pMask);
+
+    float3 outRgb = lerp(color.rgb, glitchRgb, fade);
+ 
     // coso que Protege el cursor real encima del efecto
     float insideCursor = step(d.cursor_trail_edge.x, t.pos.x) * step(t.pos.x, d.cursor_trail_edge.y)
                        * step(d.cursor_trail_edge.w, t.pos.y) * step(t.pos.y, d.cursor_trail_edge.z);
