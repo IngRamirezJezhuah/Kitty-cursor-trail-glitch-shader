@@ -1,4 +1,4 @@
-#!/bin/bash 
+#/bin/bash 
 
 #========================================
 #   INSTALADOR DEL CURSOR DE KITTY
@@ -89,14 +89,25 @@ esta_instalado() {
   command -v "$1" >/dev/null 2>&1
 }
 
-instalar_con_sudo() {
-  echo "${vrd} [3/4] Instalando Kitty ..."
-}
+kitty_version_valida() {
+  local ver 
+  ver=$(kitty --version 2>/dev/null | awk '{print $2}')
+  [ -n "$ver" ] && [ "$(printf '%s\n' "0.49.0" "$ver" | sort -V | head -n1)" = "0.49.0" ]
+} 
 
-if esta_instalado ; then
-  echo "[✔] kitty Ya esta instalado "
+echo -e "${vrd}[2/4] Verificando Kitty (>= 0.49.0)...${nc}"
+if esta_instalado kitty && kitty_version_valida; then
+  echo -e "${vrd}[✔] kitty $(kitty --version | awk '{print $2}') ya esta instalado. ${nc}"
 else 
-  instalar_con_sudo curl -L https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin launch=n
+  echo -e "${vrd}[3/4] Instalanod kitty...${nc}"
+  if ! esta_instalado curl; then 
+    echo -e "${rj} Error: 'curl' es necesario para instalar Kitty.${nc}"
+    exit 1
+  fi 
+  curl -L https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/sti launch=n || exit 1
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$HOME/.local/kitty.app/bin/kitty" "$HOME/.local/bin/kitty"
+  ln -sf "$HOME/.local/kitty.app/bin/kitten" "$HOME/.local/bin/kitten"
 fi 
 
 sleep 1
@@ -120,39 +131,46 @@ elif [ -f "$HOME/.bashrc" ]; then
   SHELL_NAME="Bash"
   echo -e "${azul} Se detecto $SHELL_NAME en $CONF_FILE ${nc}"
 else
-  echo -e "${rojo} No se encontro archivo de configuracion (.bashrc o .zshrc) ${nc}"
-  exit 1
+  echo -e "${am} No se encontr .bashrc ni .zshrc, se omitira la configuracion de PATH ${nc}"
+  CONF_FILE=""
 fi
 
 #============================================
 #       IMPLEMENTACION DEL SCRIPT           |
 #============================================
 
-ORIGEN="$(dirname "$0")"
+ORIGEN="$(cd "$(dirname "$0")" && pwd)"
 DESTINO="$HOME/.config/kitty"
 
-mkdir $DESTINO
+mkdir -p "$DESTINO/shaders" "$DESTINO/kitty-themes"
 
 if [ -d "$ORIGEN" ]; then
-  cp -rf "$ORIGEN"/* "$DESTINO/"
-  echo -e "${verde} Archivos del widget copados a $DESTINO ${nc}"
+  [ -f "$DESTINO/kitty.conf" ] && cp "$DESTINO/kitty.conf" "$DESTINO/kitty.conf.bak"
+  cp -rf "$ORIGEN/shaders/"* "$DESTINO/shaders/"
+  cp -rf "$ORIGEN/kitty-themes/"* "$DESTINO/kitty-themes/"
+  [ -f "$ORIGEN/wallust.conf" ] && cp -f "$ORIGEN/wallust.conf" "$DESTINO/wallust.conf"
+  [ -f "$ORIGEN/kitty.conf" ] && cp -f "$ORIGEN/kitty.conf" "$DESTINO/kitty.conf"
+  echo -e "${vrd} Archivos de shader y configuracion copados a $DESTINO ${nc}"
 else
-  echo -e "${amarillo} Aviso: No se encontro la carpeta de origen $ORIGEN para copiar ${nc}"
+  echo -e "${am} Aviso: No se encontro la carpeta de origen $ORIGEN para copiar ${nc}"
 fi
 
-LINEA_WIDGET="source $DESTINO/"
-
-if ! grep -q "$LINEA_WIDGET" "$CONF_FILE"; then
-  echo -e "\n# GlitchShader Integration\n$LINEA_WIDGET" >> "$CONF_FILE"
-  echo -e "${verde} !Integracion comlpetada en tu $SHELL_NAME ! ${nc}"
-else 
-  echo -e "${azul} El widget ya estaba integrado en tu $SHELL_NAME ${nc}"
+if [ -n "$CONF_FILE" ]; then
+  # shellcheck disable=SC2016
+  LINEA_PATH='export PATH="$HOME/.local/bin:$PATH"'
+  # shellcheck disable=SC2016
+  if ! grep -Fq '$HOME/.local/bin' "$CONF_FILE"; then
+    echo -e "\n# Kitty local bin\n$LINEA_PATH" >> "$CONF_FILE"
+    echo -e "${vrd} !PATH actualizado en tu $SHELL_NAME ! ${nc}"
+  else
+    echo -e "${azul} ~/.local/bin ya estaba configurado en tu $SHELL_NAME ${nc}"
+  fi 
 fi
 
 sleep 1
 
-echo -e "${verde}==================================================${nc}"
+echo -e "${vrd}==================================================${nc}"
 echo -e "${azul}   Instalación de Glitch-Cursor Finalizada   ${nc}"
-echo -e "${verde}==================================================${nc}"
+echo -e "${vrd}==================================================${nc}"
 
 
